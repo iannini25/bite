@@ -1,0 +1,51 @@
+name: Proof Gate replay
+
+# Run Proof Gate's review on an old pull request (any repo) to compare it with an earlier reviewer: Actions >
+# Proof Gate replay > Run workflow. It reads the diff and lists findings with their tests in the run's summary.
+# It never checks out or runs pull request code and never comments: a manual run shares main's cache, so running a
+# pull request's code here could poison what main's own workflows read.
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Repository (owner/name) of the pull request"
+        default: connabyss/bite
+      pr:
+        description: "Pull request number"
+        required: true
+
+permissions: {}
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: .github/proof_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: _pg
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ inputs.repo }}
+          path: _base
+          sparse-checkout: |
+            .github/proof-gate.json
+            AGENTS.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read the diff, list findings (no pull request code runs)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          PROOF_GATE_REPO: ${{ inputs.repo }}
+          PROOF_GATE_CONFIG_ROOT: _base
+          PR: ${{ inputs.pr }}
+        run: |
+          python3 _pg/.github/proof_gate.py find "$PR" findings.json
+          python3 _pg/.github/proof_gate.py post findings.json none.json replay

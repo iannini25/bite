@@ -48,7 +48,7 @@ jobs:
 Each repo says how to set up and run a test in `.github/proof-gate.json` (`setup`, `test_file`, `test_cmd`,
 `language`, `skip`). The review reads that file and `AGENTS.md` from the base branch, never from the pull request.
 
-- **Replay an old pull request without commenting:** Actions > Proof Gate > Run workflow, then enter the repo and
+- **Replay an old pull request without commenting:** Actions > Proof Gate replay > Run workflow, then enter the repo and
   the pull request number. A replay lists findings and their tests but never runs pull request code: it would run
   with `main`'s cache, where a bad test could poison what `main`'s own workflows read.
 - **Off switch:** set the repository variable `PROOF_GATE_OFF` to `true`.

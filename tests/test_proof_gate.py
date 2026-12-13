@@ -190,6 +190,10 @@ def test_the_workflow_never_hands_secrets_to_the_job_that_runs_pr_code():
     assert "persist-credentials: false" in prove
     # 12-13, CodeQL on PR 471: a replay runs with main's cache, so PR code must only run on pull request events
     assert "if: github.event_name == 'pull_request'" in prove
+    assert "workflow_dispatch" not in wf.split("permissions: {}")[0]
+    replay = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "proof-gate-replay.yml").read_text(
+        encoding="utf-8")
+    assert "refs/pull" not in replay and " prove " not in replay and ": write" not in replay
 
 
 if __name__ == "__main__":
