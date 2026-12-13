@@ -6,7 +6,8 @@ name: Proof Gate
 #
 # mode: "shadow" (practice: writes only to the run summary, never comments or blocks) or "enforce" (a fair, proven, new bug fails the check).
 # Replaying an old pull request is its own workflow, proof-gate-replay.yml, which never runs pull request code.
-# Models: Groq's free tier (GROQ_API_KEY secret). With no key, the check says it couldn't review: never green.
+# Models, free only: Groq (GROQ_API_KEY) or OpenRouter's ":free" models (OPENROUTER_API_KEY). With neither, the
+# check says it couldn't review: never green.
 # Off switch, per repo: set the repository variable PROOF_GATE_OFF to true.
 on:
   pull_request:
@@ -18,6 +19,8 @@ on:
         default: shadow
     secrets:
       GROQ_API_KEY:
+        required: false
+      OPENROUTER_API_KEY:   # free models only: proof_gate.py never calls an id without ":free"
         required: false
 
 permissions: {}
@@ -64,6 +67,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           PROOF_GATE_REPO: ${{ env.REPO }}
           PROOF_GATE_CONFIG_ROOT: _base
         run: python3 _pg/.github/proof_gate.py find "$PR" findings.json
@@ -158,6 +162,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           PROOF_GATE_REPO: ${{ env.REPO }}
           PROOF_GATE_CONFIG_ROOT: _base
           MODE: ${{ inputs.mode || 'shadow' }}

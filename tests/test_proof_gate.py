@@ -90,6 +90,36 @@ def test_ask_waits_out_a_rate_limit_then_answers(monkeypatch):
     assert slept == [7.0]
 
 
+def test_openrouter_is_free_models_only(monkeypatch):
+    # CH 12-09: zero paid AI. OpenRouter bills every model without ":free", so those are never even tried.
+    listed = {"data": [{"id": "openai/gpt-5", "context_length": 400000},
+                       {"id": "qwen/qwen3-coder:free", "context_length": 262000},
+                       {"id": "tiny/small:free", "context_length": 8000},
+                       {"id": "meta/big:free", "context_length": 128000}]}
+    calls = []
+
+    def fake_http(method, url, token=None, body=None, accept=None, timeout=0):
+        if method == "GET":
+            return listed
+        calls.append(body["model"])
+        raise pg.urllib.error.HTTPError(url, 404, "gone", {}, None)
+    monkeypatch.setattr(pg, "http", fake_http)
+    picked = pg.openrouter_models("k")
+    assert picked == ["qwen/qwen3-coder:free", "meta/big:free"]   # no paid model, no tiny context
+    try:
+        pg.ask("s", "u", env={"OPENROUTER_API_KEY": "k"}, _cache={"OpenRouter": ["openai/gpt-5", "a/b:free"]})
+    except pg.NoModel:
+        pass
+    assert calls == ["a/b:free"]
+
+
+def test_openrouter_alone_reads_a_pr_in_fewer_bigger_parts(monkeypatch):
+    diff = "".join(diff_of(f"f{i}.py", 3000) for i in range(8))
+    small, _ = pg.split_diff(diff)
+    big, left = pg.split_diff(diff, chunk_chars=60000, max_chunks=2)
+    assert len(big) == 2 < len(small) and all(len(c) <= 60000 for c in big)
+
+
 # ---- proving
 
 def r(code, out=""):

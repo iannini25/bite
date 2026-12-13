@@ -12,8 +12,9 @@ Three steps, each its own job in .github/workflows/proof-gate.yml:
   post   A second model call checks each proven test is fair (it asks only for what the finding claims). Then one
          comment on the PR, edited in place, and the job fails only if a fair, proven, new bug is left.
 
-Models: Groq's free tier (GROQ_API_KEY), its models tried in order until one answers. (GitHub Models was tried
-12-13: every call, even its catalog, answers a plain "OK", so it's left out.) No model reached = the check fails and says so: never a
+Models, free only, tried in order until one answers: Groq's free tier (GROQ_API_KEY), then OpenRouter's free
+models (OPENROUTER_API_KEY; only model ids ending in ":free" are ever called, so the key can't spend money). GitHub
+Models was tried 12-13: every call, even its catalog, answers a plain "OK", so it's left out. No model reached = the check fails and says so: never a
 green check without a review. Plain Python, no dependencies.
 """
 from __future__ import annotations
@@ -38,6 +39,8 @@ SKIP_FILES = re.compile(r"(^|/)(package-lock\.json|yarn\.lock|poetry\.lock|uv\.l
                         r".*\.jpg|.*\.gif|.*\.lock)$")
 
 GROQ_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
+# OpenRouter's free list changes often: these first if it still has them, then its other big free models
+OPENROUTER_PREFS = ["openai/gpt-oss-120b:free", "qwen/qwen3-coder:free", "deepseek/deepseek-chat-v3.1:free"]
 
 # ---------- small helpers ----------
 
@@ -72,7 +75,8 @@ def load_config(root: Path) -> dict:
     return cfg
 
 
-def split_diff(diff: str, skip: list[str] | None = None) -> tuple[list[str], list[str]]:
+def split_diff(diff: str, skip: list[str] | None = None, chunk_chars: int = CHUNK_CHARS,
+               max_chunks: int = MAX_CHUNKS) -> tuple[list[str], list[str]]:
     """Cut a unified diff into chunks under CHUNK_CHARS, whole files where they fit. Returns (chunks, files left out)."""
     files = re.split(r"(?m)^(?=diff --git )", diff)
     skip_re = [re.compile(p) for p in (skip or [])]
@@ -84,18 +88,18 @@ def split_diff(diff: str, skip: list[str] | None = None) -> tuple[list[str], lis
         name = m.group(2) if m else "?"
         if SKIP_FILES.search(name) or any(r.search(name) for r in skip_re):
             continue
-        pieces = [f[i:i + CHUNK_CHARS] for i in range(0, len(f), CHUNK_CHARS)] or [f]
+        pieces = [f[i:i + chunk_chars] for i in range(0, len(f), chunk_chars)] or [f]
         for p in pieces:
-            if cur and len(cur) + len(p) > CHUNK_CHARS:
+            if cur and len(cur) + len(p) > chunk_chars:
                 chunks.append(cur)
                 cur = ""
             cur += p
     if cur:
         chunks.append(cur)
-    if len(chunks) > MAX_CHUNKS:
-        for c in chunks[MAX_CHUNKS:]:
+    if len(chunks) > max_chunks:
+        for c in chunks[max_chunks:]:
             left_out += re.findall(r"(?m)^diff --git a/\S+ b/(\S+)", c)
-        chunks = chunks[:MAX_CHUNKS]
+        chunks = chunks[:max_chunks]
     return chunks, sorted(set(left_out))
 
 
@@ -138,14 +142,38 @@ def providers(env=os.environ):
     out = []
     if env.get("GROQ_API_KEY"):
         out.append(("Groq", "https://api.groq.com/openai/v1", env["GROQ_API_KEY"], GROQ_MODELS))
+    if env.get("OPENROUTER_API_KEY"):
+        out.append(("OpenRouter", "https://openrouter.ai/api/v1", env["OPENROUTER_API_KEY"], None))
     return out
 
 
-def ask(system: str, user: str, max_tokens=3000, env=os.environ) -> tuple[str, str]:
+def free_only(model: str) -> bool:
+    """OpenRouter bills any model id without ":free". Proof Gate never calls one (CH 12-09: zero paid AI)."""
+    return model.endswith(":free")
+
+
+def openrouter_models(key: str) -> list[str]:
+    try:
+        listed = (http("GET", "https://openrouter.ai/api/v1/models", key) or {}).get("data") or []
+    except Exception as e:  # noqa: BLE001
+        print(f"OpenRouter model list: {str(e)[:200]}; trying the usual free models")
+        return list(OPENROUTER_PREFS)
+    free = {m.get("id"): m.get("context_length") or 0 for m in listed if free_only(str(m.get("id")))}
+    chosen = [m for m in OPENROUTER_PREFS if m in free]
+    chosen += sorted((m for m in free if m not in chosen and free[m] >= 64000), key=lambda m: -free[m])
+    print(f"OpenRouter: {len(free)} free models listed, trying {chosen[:4]}")
+    return chosen[:4]
+
+
+def ask(system: str, user: str, max_tokens=3000, env=os.environ, _cache={}) -> tuple[str, str]:
     """Answer text and the 'model on provider' that gave it. Tries every provider and model; NoModel if none."""
     errors = []
     for name, base, key, models in providers(env):
+        if models is None:
+            models = _cache.setdefault(name, openrouter_models(key))
         for model in models:
+            if name == "OpenRouter" and not free_only(model):
+                continue
             body = {"model": model, "max_tokens": max_tokens, "temperature": 0.1,
                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
             for attempt in range(4):
@@ -166,7 +194,7 @@ def ask(system: str, user: str, max_tokens=3000, env=os.environ) -> tuple[str, s
                 except Exception as e:  # noqa: BLE001
                     errors.append(f"{name} {model}: {type(e).__name__}: {str(e)[:220]}")
                     break
-    raise NoModel("; ".join(errors) or "no model key is set up (the GROQ_API_KEY secret)")
+    raise NoModel("; ".join(errors) or "no model key is set up (the GROQ_API_KEY or OPENROUTER_API_KEY secret)")
 
 
 FIND_SYSTEM = """You review one part of a pull request's diff for the {repo} project. Find real bugs only: wrong \
@@ -207,7 +235,11 @@ def cmd_find(args) -> int:
     cfg = load_config(base_cfg_root)
     rules_path = base_cfg_root / cfg.get("rules_file", "AGENTS.md")
     rules = rules_path.read_text(encoding="utf-8")[:3500] if rules_path.is_file() else "(none)"
-    chunks, left_out = split_diff(diff, cfg.get("skip"))
+    names = [p[0] for p in providers()]
+    if names and names[0] == "OpenRouter":  # big context but 50 free calls a day: fewer, bigger parts
+        chunks, left_out = split_diff(diff, cfg.get("skip"), chunk_chars=60000, max_chunks=2)
+    else:
+        chunks, left_out = split_diff(diff, cfg.get("skip"))
     result = {"pr": number, "head": pr["head"]["sha"], "base": pr["base"]["sha"], "findings": [],
               "models": [], "left_out": left_out, "chunks": len(chunks), "error": None}
     system = FIND_SYSTEM.format(repo=repo.split("/")[-1], language=cfg["language"], rules=rules,

@@ -27,8 +27,13 @@ rule as Bite: **a claim counts only when a test proves it.**
 
 ## Models, all free
 
-It uses Groq's free tier (a `GROQ_API_KEY` secret), trying its models in order until one answers. GitHub Models was
-tried too, but every call to it answered a plain "OK", so it's left out. If none answers, the check fails with "Couldn't review this pull request". **No review never means a green check.**
+It uses free models only, trying each in order until one answers:
+
+1. OpenRouter's free models (an `OPENROUTER_API_KEY` secret). It only ever calls model ids ending in `:free`, so the
+   key can't spend money. Free accounts get 50 calls a day, so a pull request is read in one to three big parts.
+2. Groq's free tier (a `GROQ_API_KEY` secret), tried first when it's set.
+
+GitHub Models was tried too, but every call to it answered a plain "OK", so it's left out. If none answers, the check fails with "Couldn't review this pull request". **No review never means a green check.**
 
 ## Using it in a repo
 
