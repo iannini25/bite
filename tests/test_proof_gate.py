@@ -1,0 +1,171 @@
+"""Offline checks for .github/proof_gate.py (Proof Gate, our own reviewer): a fake model, real test runs in temp
+folders, no network. Runs under pytest or on its own (python3 tests/test_proof_gate.py)."""
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location(
+    "proof_gate", Path(__file__).resolve().parent.parent / ".github" / "proof_gate.py")
+pg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pg)
+
+
+def diff_of(name, lines):
+    body = "".join(f"+{x}\n" for x in range(lines))
+    return f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -0,0 +1,{lines} @@\n{body}"
+
+
+# ---- reading the diff
+
+def test_split_skips_lockfiles_and_configured_paths():
+    diff = diff_of("app.py", 3) + diff_of("package-lock.json", 3) + diff_of("docs/index.html", 3)
+    chunks, left = pg.split_diff(diff, ["^docs/index\\.html$"])
+    assert len(chunks) == 1 and "app.py" in chunks[0]
+    assert "package-lock" not in chunks[0] and "docs/index.html" not in chunks[0]
+    assert left == []
+
+
+def test_split_keeps_chunks_small_and_names_what_it_left_out():
+    diff = "".join(diff_of(f"f{i}.py", 3000) for i in range(8))
+    chunks, left = pg.split_diff(diff)
+    assert len(chunks) == pg.MAX_CHUNKS
+    assert all(len(c) <= pg.CHUNK_CHARS for c in chunks)
+    assert left and all(x.startswith("f") for x in left)
+
+
+# ---- reading the model
+
+def test_parse_json_digs_the_object_out_of_prose_and_fences():
+    text = 'Sure! <think>{"no": 1}</think> Here:\n```json\n{"findings": [{"claim": "a } inside"}]}\n```'
+    assert pg.parse_json(text) == {"findings": [{"claim": "a } inside"}]}
+    assert pg.parse_json("no json here") is None
+
+
+def test_safe_kills_pings_markers_and_length():
+    out = pg.safe("@connabyss look <!-- proof-gate --> " + "x" * 2000, 100)
+    assert "@connabyss" not in out and "<!--" not in out and len(out) <= 100
+
+
+def test_fence_survives_backticks_in_code():
+    f = pg.fence("print('```')")
+    assert f.startswith("````") and f.endswith("````")
+
+
+def test_no_provider_means_no_model(monkeypatch):
+    try:
+        pg.ask("s", "u", env={})
+    except pg.NoModel:
+        return
+    raise AssertionError("ask() with no keys must raise NoModel")
+
+
+def test_ask_falls_through_to_the_next_model(monkeypatch):
+    calls = []
+
+    def fake_http(method, url, token=None, body=None, accept=None, timeout=0):
+        calls.append(body["model"])
+        if body["model"] == pg.GROQ_MODELS[0]:
+            raise pg.urllib.error.HTTPError(url, 413, "too big", {}, None)
+        return {"choices": [{"message": {"content": '{"findings": []}'}}]}
+    monkeypatch.setattr(pg, "http", fake_http)
+    text, model = pg.ask("s", "u", env={"GROQ_API_KEY": "k"})
+    assert model == f"{pg.GROQ_MODELS[1]} on Groq" and calls == pg.GROQ_MODELS[:2]
+
+
+# ---- proving
+
+def r(code, out=""):
+    return {"exit": code, "out": out}
+
+
+def test_classify():
+    boom = r(1, "E   assert 2 == 3\nFAILED t.py::test_x")
+    assert pg.classify(boom, boom, r(0)) == "proven"
+    assert pg.classify(boom, boom, r(1, "ImportError: cannot import name 'new'")) == "proven"  # code is new
+    assert pg.classify(boom, boom, boom) == "old"
+    assert pg.classify(r(0), r(0), r(0)) == "passes"
+    assert pg.classify(r(1, "ModuleNotFoundError: no module named x"), r(1, "ModuleNotFoundError"), r(0)) == "broken"
+    assert pg.classify(r(2, "SyntaxError"), r(2, "SyntaxError"), r(0)) == "broken"
+    assert pg.classify(boom, r(0), r(0)) == "flaky"
+
+
+def make_tree(tmp, add_src):
+    tmp.mkdir(parents=True)
+    (tmp / "calc.py").write_text(add_src, encoding="utf-8")
+    return tmp
+
+
+def test_prove_runs_the_test_on_both_trees(tmp_path):
+    head = make_tree(tmp_path / "head", "def add(a, b):\n    return a - b\n")   # the bug
+    base = make_tree(tmp_path / "base", "def add(a, b):\n    return a + b\n")
+    test = "from calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n"
+    findings = {"findings": [{"file": "calc.py", "claim": "add subtracts", "test": test},
+                             {"file": "calc.py", "claim": "no test for this one", "test": None}]}
+    (tmp_path / "f.json").write_text(json.dumps(findings), encoding="utf-8")
+    cmd = f'"{sys.executable}" -m pytest -q -p no:cacheprovider {{file}}'
+    for tree in (head, base):
+        (tree / ".github").mkdir()
+        (tree / ".github" / "proof-gate.json").write_text(json.dumps({"test_cmd": cmd}), encoding="utf-8")
+    assert pg.cmd_prove([str(tmp_path / "f.json"), str(head), str(base), str(tmp_path / "p.json")]) == 0
+    proofs = json.loads((tmp_path / "p.json").read_text(encoding="utf-8"))
+    assert [p["verdict"] for p in proofs] == ["proven", "no test"]
+    assert not (head / "tests" / "test_proof_gate_1.py").exists()   # it cleans up after itself
+
+
+# ---- the comment and the check
+
+FOUND = {"pr": 7, "models": ["openai/gpt-oss-120b on Groq"], "left_out": [], "error": None, "findings": [
+    {"file": "calc.py", "line": 2, "claim": "add() subtracts. @someone", "test": "def test(): assert 0"},
+    {"file": "calc.py", "line": 9, "claim": "might be slow", "test": None}]}
+
+
+def test_render_blocks_only_on_a_proven_bug_when_enforced():
+    proofs = [{"n": 1, "verdict": "proven", "head_out": "assert 0", "file": "tests/t1.py", "cmd": "pytest t1"},
+              {"n": 2, "verdict": "no test"}]
+    body, code = pg.render(FOUND, proofs, False, "https://run", "Python")
+    assert code == 1 and body.startswith(pg.MARK)
+    assert "1 proven bug" in body and "Proven: `calc.py` line 2" in body
+    assert "might be slow" in body and "no test could show it" in body
+    assert "@someone" not in body
+    _, shadow_code = pg.render(FOUND, proofs, True, "https://run", "Python")
+    assert shadow_code == 0
+
+
+def test_render_notes_never_block():
+    proofs = [{"n": 1, "verdict": "old"}, {"n": 2, "verdict": "no test"}]
+    body, code = pg.render(FOUND, proofs, False, "https://run", "Python")
+    assert code == 0 and "No proven bugs" in body and "older than this PR" in body
+
+
+def test_no_model_is_never_a_green_check():
+    found = {"pr": 7, "findings": [], "models": [], "error": "no model answered: Groq: HTTP 429"}
+    body, code = pg.render(found, [], False, "https://run", "Python")
+    assert code == 1 and "Couldn't review" in body
+
+
+def test_unfair_proof_turns_into_a_note(monkeypatch):
+    monkeypatch.setattr(pg, "ask", lambda *a, **k: ('{"fair": false, "why": "asks for more"}', "m"))
+    proofs = pg.fair_check(FOUND, [{"n": 1, "verdict": "proven", "head_out": ""}])
+    assert proofs[0]["verdict"] == "unfair"
+
+
+def test_missing_proofs_file_says_the_run_did_not_finish(tmp_path, monkeypatch):
+    (tmp_path / "f.json").write_text(json.dumps(FOUND), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "connabyss/bite")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(pg, "fair_check", lambda f, p: p)
+    assert pg.cmd_post([str(tmp_path / "f.json"), str(tmp_path / "missing.json"), "replay"]) == 0
+
+
+def test_the_workflow_never_hands_secrets_to_the_job_that_runs_pr_code():
+    wf = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "proof-gate.yml").read_text(
+        encoding="utf-8")
+    prove = wf.split("\n  prove:")[1].split("\n  post:")[0]
+    assert "secrets." not in prove and "github.token" not in prove and ": write" not in prove
+    assert "persist-credentials: false" in prove
+
+
+if __name__ == "__main__":
+    import pytest
+    sys.exit(pytest.main([__file__, "-q"]))
