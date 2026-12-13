@@ -73,20 +73,6 @@ def test_ask_falls_through_to_the_next_model(monkeypatch):
     assert model == f"{pg.GROQ_MODELS[1]} on Groq" and calls == pg.GROQ_MODELS[:2]
 
 
-def test_github_models_picks_chat_models_from_any_catalog_shape(monkeypatch):
-    # 12-13, first live run: the catalog's fields didn't match a strict filter, so no model was tried at all
-    cat = [{"id": "openai/text-embedding-3"}, {"id": "meta/llama-4"}, {"id": "openai/gpt-4.1-nano"},
-           {"id": "openai/gpt-4.1"}]
-    monkeypatch.setattr(pg, "http", lambda *a, **k: cat)
-    got = pg.github_models("t")
-    assert got[0] == "openai/gpt-4.1" and "openai/text-embedding-3" not in got and "meta/llama-4" in got
-    monkeypatch.setattr(pg, "http", lambda *a, **k: {"models": cat})
-    assert pg.github_models("t")[0] == "openai/gpt-4.1"
-    # and a catalog that answers nothing (the second live run) still leaves models to try
-    monkeypatch.setattr(pg, "http", lambda *a, **k: None)
-    assert pg.github_models("t") == pg.GITHUB_FALLBACK
-
-
 # ---- proving
 
 def r(code, out=""):
@@ -164,6 +150,15 @@ def test_unfair_proof_turns_into_a_note(monkeypatch):
     assert proofs[0]["verdict"] == "unfair"
 
 
+def test_a_replay_says_it_ran_no_pr_code(tmp_path, monkeypatch, capsys):
+    (tmp_path / "f.json").write_text(json.dumps(FOUND), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "connabyss/bite")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(pg, "fair_check", lambda f, p: p)
+    pg.cmd_post([str(tmp_path / "f.json"), str(tmp_path / "missing.json"), "replay"])
+    assert "replays don't run pull request code" in capsys.readouterr().out
+
+
 def test_missing_proofs_file_says_the_run_did_not_finish(tmp_path, monkeypatch):
     (tmp_path / "f.json").write_text(json.dumps(FOUND), encoding="utf-8")
     monkeypatch.setenv("GITHUB_REPOSITORY", "connabyss/bite")
@@ -178,6 +173,8 @@ def test_the_workflow_never_hands_secrets_to_the_job_that_runs_pr_code():
     prove = wf.split("\n  prove:")[1].split("\n  post:")[0]
     assert "secrets." not in prove and "github.token" not in prove and ": write" not in prove
     assert "persist-credentials: false" in prove
+    # 12-13, CodeQL on PR 471: a replay runs with main's cache, so PR code must only run on pull request events
+    assert "if: github.event_name == 'pull_request'" in prove
 
 
 if __name__ == "__main__":

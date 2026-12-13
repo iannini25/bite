@@ -6,6 +6,8 @@ name: Proof Gate
 #
 # mode: "shadow" (comments, never blocks; the start) or "enforce" (a fair, proven, new bug fails the check).
 # Replay an old pull request without commenting: Actions > Proof Gate > Run workflow, with its repo and number.
+# A replay only reads and lists findings with their tests: it never runs pull request code (see the prove job).
+# Models: Groq's free tier (GROQ_API_KEY secret). With no key, the check says it couldn't review: never green.
 # Off switch, per repo: set the repository variable PROOF_GATE_OFF to true.
 on:
   pull_request:
@@ -47,7 +49,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      models: read   # GitHub Models with this run's own token: no key, no signup
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -83,6 +84,10 @@ jobs:
 
   prove:
     needs: find
+    # Only on a pull request event, where the run's cache belongs to that pull request. A replay (Run workflow) runs
+    # with main's cache, so pull request code there could poison caches main's own workflows read: replays don't
+    # run tests at all (CodeQL's "cache poisoning via execution of untrusted code", 12-13 on bite PR 471).
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # runs the pull request's code and the model's tests: no secrets, no write token
@@ -135,7 +140,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      models: read          # the second check: is each proving test fair?
       pull-requests: write  # the one comment, edited in place
       issues: write
     steps:

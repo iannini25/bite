@@ -12,8 +12,8 @@ Three steps, each its own job in .github/workflows/proof-gate.yml:
   post   A second model call checks each proven test is fair (it asks only for what the finding claims). Then one
          comment on the PR, edited in place, and the job fails only if a fair, proven, new bug is left.
 
-Models, tried in order until one answers (both free): Groq's free tier (GROQ_API_KEY), then GitHub Models with the
-workflow's own token (`models: read`). No model reached = the check fails and says so: never a
+Models: Groq's free tier (GROQ_API_KEY), its models tried in order until one answers. (GitHub Models was tried
+12-13: every call, even its catalog, answers a plain "OK", so it's left out.) No model reached = the check fails and says so: never a
 green check without a review. Plain Python, no dependencies.
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ from pathlib import Path
 
 MARK = "<!-- proof-gate -->"
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-CHUNK_CHARS = 14000      # about 4K tokens: GitHub Models' free tier caps a request at 8K tokens in
+CHUNK_CHARS = 14000      # about 4K tokens: Groq's free tier allows 8K tokens a minute, answer included
 MAX_CHUNKS = 4           # a bigger pull request gets its first files read, and the comment says so
 MAX_FINDINGS = 5
 TEST_TIMEOUT = 180
@@ -38,10 +38,6 @@ SKIP_FILES = re.compile(r"(^|/)(package-lock\.json|yarn\.lock|poetry\.lock|uv\.l
                         r".*\.jpg|.*\.gif|.*\.lock)$")
 
 GROQ_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
-# GitHub Models' list changes; the first of these the catalog has wins, else its first high-tier chat model
-GITHUB_MODEL_PREFS = ["openai/gpt-5", "openai/gpt-4.1", "openai/gpt-4o", "deepseek/deepseek-v3"]
-GITHUB_FALLBACK = ["openai/gpt-4.1", "openai/gpt-4o", "openai/gpt-4.1-mini", "deepseek/deepseek-v3-0324"]
-
 
 # ---------- small helpers ----------
 
@@ -142,41 +138,17 @@ def providers(env=os.environ):
     out = []
     if env.get("GROQ_API_KEY"):
         out.append(("Groq", "https://api.groq.com/openai/v1", env["GROQ_API_KEY"], GROQ_MODELS))
-    if env.get("GITHUB_TOKEN") and env.get("PROOF_GATE_GITHUB_MODELS", "1") != "0":
-        out.append(("GitHub Models", "https://models.github.ai/inference", env["GITHUB_TOKEN"], None))
     return out
 
 
-def github_models(token: str) -> list[str]:
-    try:
-        cat = http("GET", "https://models.github.ai/catalog/models", token, accept="application/vnd.github+json") or []
-    except Exception as e:  # noqa: BLE001
-        print(f"GitHub Models catalog: {e}; trying the usual models")
-        return list(GITHUB_FALLBACK)
-    if not cat:
-        print("GitHub Models catalog: empty answer, trying the usual models")
-        return list(GITHUB_FALLBACK)
-    if isinstance(cat, dict):  # some versions wrap the list
-        cat = cat.get("models") or cat.get("data") or []
-    ids = [m.get("id") or m.get("name") for m in cat if isinstance(m, dict)]
-    ids = [i for i in ids if i and not any(w in i.lower() for w in ("embed", "whisper", "tts", "image", "dall"))]
-    chosen = [i for p in GITHUB_MODEL_PREFS for i in ids if i.startswith(p) and "nano" not in i]
-    chosen += [i for i in ids if i not in chosen]
-    print(f"GitHub Models: {len(ids)} chat models listed, trying {chosen[:4]}")
-    return chosen[:4]
-
-
-def ask(system: str, user: str, max_tokens=3000, env=os.environ, _cache={}) -> tuple[str, str]:
+def ask(system: str, user: str, max_tokens=3000, env=os.environ) -> tuple[str, str]:
     """Answer text and the 'model on provider' that gave it. Tries every provider and model; NoModel if none."""
     errors = []
     for name, base, key, models in providers(env):
-        if models is None:
-            models = _cache.get(name) or github_models(key)
-            _cache[name] = models
         for model in models:
             body = {"model": model, "max_tokens": max_tokens, "temperature": 0.1,
                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-            for attempt in range(2):
+            for attempt in range(4):
                 try:
                     r = http("POST", f"{base}/chat/completions", key, body, timeout=180)
                     text = ((r or {}).get("choices") or [{}])[0].get("message", {}).get("content") or ""
@@ -186,14 +158,15 @@ def ask(system: str, user: str, max_tokens=3000, env=os.environ, _cache={}) -> t
                     break
                 except urllib.error.HTTPError as e:
                     errors.append(f"{name} {model}: HTTP {e.code}")
-                    if e.code == 429 and attempt == 0:
-                        time.sleep(20)
+                    if e.code == 429 and attempt < 3:  # a minute's token allowance refills in under a minute
+                        wait = e.headers.get("retry-after") if e.headers else None
+                        time.sleep(min(65, float(wait)) if wait and wait.replace(".", "").isdigit() else 30)
                         continue
                     break
                 except Exception as e:  # noqa: BLE001
                     errors.append(f"{name} {model}: {type(e).__name__}: {str(e)[:220]}")
                     break
-    raise NoModel("; ".join(errors) or "no model is set up (no GROQ_API_KEY, and GitHub Models listed none)")
+    raise NoModel("; ".join(errors) or "no model key is set up (the GROQ_API_KEY secret)")
 
 
 FIND_SYSTEM = """You review one part of a pull request's diff for the {repo} project. Find real bugs only: wrong \
@@ -327,6 +300,7 @@ WHY_NOT = {"no test": "no test could show it", "passes": "its test passes on thi
            "broken": "its test broke for another reason", "flaky": "its test failed only some of the time",
            "old": "real, but `main` has it too, so it's older than this PR",
            "not run": "the test run didn't finish",
+           "replay": "replays don't run pull request code",
            "unfair": "a second check said its test asks for more than the finding claims"}
 
 
@@ -406,11 +380,11 @@ def upsert_comment(repo: str, number: int, token: str, body: str) -> None:
 
 def cmd_post(args) -> int:
     found = json.loads(Path(args[0]).read_text(encoding="utf-8"))
+    mode = args[2] if len(args) > 2 else "shadow"
     if Path(args[1]).is_file():
         proofs = json.loads(Path(args[1]).read_text(encoding="utf-8"))
-    else:  # the prove job didn't finish (setup failed, or it timed out)
-        proofs = [{"n": n, "verdict": "not run"} for n, f in enumerate(found.get("findings", []), 1) if f.get("test")]
-    mode = args[2] if len(args) > 2 else "shadow"
+    else:  # a replay (never runs PR code), or the prove job didn't finish (setup failed, or it timed out)
+        proofs = [{"n": n, "verdict": "replay" if mode == "replay" else "not run"} for n, f in enumerate(found.get("findings", []), 1) if f.get("test")]
     repo, token = os.environ.get("PROOF_GATE_REPO") or os.environ["GITHUB_REPOSITORY"], os.environ.get("GITHUB_TOKEN")
     run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/" \
               f"{os.environ.get('GITHUB_RUN_ID', '')}"
