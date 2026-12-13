@@ -120,6 +120,33 @@ def test_openrouter_alone_reads_a_pr_in_fewer_bigger_parts(monkeypatch):
     assert len(big) == 2 < len(small) and all(len(c) <= 60000 for c in big)
 
 
+def test_a_plain_text_answer_says_what_came_back(monkeypatch):
+    # 12-13: GitHub Models answered a bare "OK" (200, text/plain) to every call; the log must say so, not just
+    # "JSONDecodeError", or nobody can tell what broke
+    class Fake:
+        status = 200
+        headers = {"Content-Type": "text/plain"}
+
+        def read(self):
+            return b"OK\r\n"
+
+        def geturl(self):
+            return "https://example.test/chat"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(pg.urllib.request, "urlopen", lambda req, timeout=0: Fake())
+    try:
+        pg.http("POST", "https://example.test/chat", "k", {"a": 1})
+    except ValueError as e:
+        assert "text/plain" in str(e) and "'OK" in str(e)
+    else:
+        raise AssertionError("a non-JSON answer must raise")
+
+
 # ---- proving
 
 def r(code, out=""):
