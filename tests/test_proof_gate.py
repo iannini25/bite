@@ -168,7 +168,8 @@ FOUND = {"pr": 7, "models": ["openai/gpt-oss-120b on Groq"], "left_out": [], "er
 
 
 def test_render_blocks_only_on_a_proven_bug_when_enforced():
-    proofs = [{"n": 1, "verdict": "proven", "head_out": "assert 0", "file": "tests/t1.py", "cmd": "pytest t1"},
+    proofs = [{"n": 1, "verdict": "proven", "head_out": "assert 0", "file": "tests/t1.py",
+               "cmd": "python -m pytest -q -p no:cacheprovider t1"},
               {"n": 2, "verdict": "no test"}]
     body, code = pg.render(FOUND, proofs, False, "https://run", "Python")
     assert code == 1 and body.startswith(pg.MARK)
@@ -177,8 +178,14 @@ def test_render_blocks_only_on_a_proven_bug_when_enforced():
     # CH 12-13: what can't be proven is labeled an unproven hunch that won't block
     assert "Unproven hunches (won't block)" in body and "1 unproven hunch ·" in body
     assert "@someone" not in body
+    assert "no:cacheprovider" not in body   # the rerun line a stranger copies stays plain
     _, shadow_code = pg.render(FOUND, proofs, True, "https://run", "Python")
     assert shadow_code == 0
+
+
+def test_output_drops_the_repeated_summary():
+    out = "E   assert 1 == 2\nt.py:5: AssertionError\n===== short test summary info =====\nFAILED t.py - assert 1 == 2"
+    assert pg.short_output(out) == "E   assert 1 == 2\nt.py:5: AssertionError"
 
 
 def test_render_notes_never_block():

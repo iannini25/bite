@@ -336,6 +336,12 @@ WHY_NOT = {"no test": "no test could show it", "passes": "its test passes on thi
            "unfair": "a second check said its test asks for more than the finding claims"}
 
 
+def short_output(out: str) -> str:
+    """The failing part of a test run, without pytest's summary repeating it."""
+    out = re.split(r"(?m)^=+ short test summary info =+$", out or "")[0]
+    return "\n".join(out.rstrip().splitlines()[-15:])
+
+
 def render(found: dict, proofs: list, shadow: bool, run_url: str, lang: str) -> tuple[str, int]:
     by_n = {p["n"]: p for p in proofs}
     proven, notes = [], []
@@ -352,7 +358,8 @@ def render(found: dict, proofs: list, shadow: bool, run_url: str, lang: str) -> 
     else:
         head = (f"**{len(proven)} proven bug{'s' if len(proven) != 1 else ''}**" if proven
                 else "**No proven bugs**")
-        lines += ["", f"{head} · {len(notes)} unproven hunch{'es' if len(notes) != 1 else ''} · read by "
+        hunches = f" · {len(notes)} unproven hunch{'es' if len(notes) != 1 else ''}" if notes else ""
+        lines += ["", f"{head}{hunches} · read by "
                       f"{', '.join(f'`{m}`' for m in models) or 'no model'} · $0", "",
                   "> A finding blocks the merge only if a test proves it: the test fails on this pull request and "
                   "passes on the base. Anything it can't prove is an unproven hunch that won't block."]
@@ -361,9 +368,10 @@ def render(found: dict, proofs: list, shadow: bool, run_url: str, lang: str) -> 
             lines += ["", f"#### Proven: {where}", "", safe(f["claim"]), "",
                       "<details><summary>The test: fails on this pull request, passes on the base</summary>", "",
                       fence(f["test"], "python" if "Python" in lang else "js"), "",
-                      "What it printed here:", "", fence("\n".join(p.get("head_out", "").splitlines()[-15:])), "",
+                      "What it printed here:", "", fence(short_output(p.get("head_out", ""))), "",
                       "</details>", "",
-                      f"Rerun it yourself: save it as `{p.get('file')}` and run `{p.get('cmd')}`."]
+                      f"Rerun it yourself: save it as `{p.get('file')}` and run "
+                      f"`{str(p.get('cmd', '')).replace(' -p no:cacheprovider', '')}`."]
         if notes:
             lines += ["", "<details><summary>Unproven hunches (won't block)</summary>", ""]
             for n, f, p in notes:
