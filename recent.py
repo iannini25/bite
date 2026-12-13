@@ -560,7 +560,7 @@ def export(root: Path, sha: str, cfg) -> Path:
 
 def plural(n: int, word: str) -> str:
     """One commit, two commits: no "(s)" for a newcomer to decode."""
-    return f"{n} {word}" + ("" if n == 1 else "s")
+    return f"{n} {word}" + ("" if n <= 1 else "s")
 
 
 SUB_WARNED = set()
