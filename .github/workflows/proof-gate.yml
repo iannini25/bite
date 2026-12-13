@@ -4,7 +4,7 @@ name: Proof Gate
 # secrets proves each one with a test, and a finding only blocks if its test fails on the pull request and passes
 # on the base. trawl and Past Forever call this same file (`uses: connabyss/bite/.github/workflows/proof-gate.yml@main`).
 #
-# mode: "shadow" (comments, never blocks; the start) or "enforce" (a fair, proven, new bug fails the check).
+# mode: "shadow" (practice: writes only to the run summary, never comments or blocks) or "enforce" (a fair, proven, new bug fails the check).
 # Replay an old pull request without commenting: Actions > Proof Gate > Run workflow, with its repo and number.
 # A replay only reads and lists findings with their tests: it never runs pull request code (see the prove job).
 # Models: Groq's free tier (GROQ_API_KEY secret). With no key, the check says it couldn't review: never green.

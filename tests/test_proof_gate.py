@@ -141,7 +141,9 @@ def test_render_notes_never_block():
 def test_no_model_is_never_a_green_check():
     found = {"pr": 7, "findings": [], "models": [], "error": "no model answered: Groq: HTTP 429"}
     body, code = pg.render(found, [], False, "https://run", "Python")
-    assert code == 1 and "Couldn't review" in body
+    assert code == 1 and "Couldn't reach a reviewer" in body
+    # 12-13, CH: strangers see one plain line, never error names or raw dumps
+    assert "429" not in body and "Groq" not in body and "Error" not in body
 
 
 def test_unfair_proof_turns_into_a_note(monkeypatch):
@@ -157,6 +159,19 @@ def test_a_replay_says_it_ran_no_pr_code(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(pg, "fair_check", lambda f, p: p)
     pg.cmd_post([str(tmp_path / "f.json"), str(tmp_path / "missing.json"), "replay"])
     assert "replays don't run pull request code" in capsys.readouterr().out
+
+
+def test_practice_mode_posts_nothing_on_the_pull_request(tmp_path, monkeypatch):
+    # 12-13, CH: while it's in practice, nothing on public pull requests, only the run's summary
+    (tmp_path / "f.json").write_text(json.dumps(FOUND), encoding="utf-8")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_REPOSITORY", "connabyss/bite")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(pg, "fair_check", lambda f, p: p)
+    posted = []
+    monkeypatch.setattr(pg, "upsert_comment", lambda *a: posted.append(a))
+    assert pg.cmd_post([str(tmp_path / "f.json"), str(tmp_path / "none.json"), "shadow"]) == 0
+    assert posted == [] and "Proof Gate" in summary.read_text(encoding="utf-8")
 
 
 def test_missing_proofs_file_says_the_run_did_not_finish(tmp_path, monkeypatch):

@@ -217,7 +217,7 @@ def cmd_find(args) -> int:
             text, model = ask(system, f"Pull request title: {safe(pr.get('title'), 200)}\n\nDiff part {i + 1} of "
                                       f"{len(chunks)}:\n{chunk}")
         except NoModel as e:
-            result["error"] = f"no model answered: {e}"
+            result["error"] = f"no model answered: {e}"  # raw: for the log, never the public comment
             print(result["error"])
             break
         result["models"].append(model)
@@ -313,8 +313,9 @@ def render(found: dict, proofs: list, shadow: bool, run_url: str, lang: str) -> 
     models = sorted(set(found.get("models", [])))
     lines = [MARK, "### Proof Gate"]
     if found.get("error") and not found.get("findings"):
-        lines += ["", f"**Couldn't review this pull request:** {safe(found['error'], 300)}.",
-                  "", "No review means no green check. It runs again on the next push, or re-run the check."]
+        # one plain line for strangers; the raw reasons stay in the run's log
+        lines += ["", "Couldn't reach a reviewer this time, so this check stays red until it can review. It tries "
+                      "again on the next push."]
         blocking = 1
     else:
         head = (f"**{len(proven)} proven bug{'s' if len(proven) != 1 else ''}**" if proven
@@ -394,7 +395,10 @@ def cmd_post(args) -> int:
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         Path(summary).write_text(body.replace(MARK, ""), encoding="utf-8")
-    if mode == "replay":
+    if found.get("error"):
+        print(f"why: {found['error']}")  # the raw reasons: log only, never the comment
+    if mode != "enforce":
+        # practice and replays write only to the run's summary: nothing on a public pull request until it's live
         print(body)
         return 0
     try:
