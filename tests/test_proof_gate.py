@@ -174,6 +174,8 @@ def test_render_blocks_only_on_a_proven_bug_when_enforced():
     assert code == 1 and body.startswith(pg.MARK)
     assert "1 proven bug" in body and "Proven: `calc.py` line 2" in body
     assert "might be slow" in body and "no test could show it" in body
+    # CH 12-13: what can't be proven is labeled an unproven hunch that won't block
+    assert "Unproven hunches (won't block)" in body and "1 unproven hunch ·" in body
     assert "@someone" not in body
     _, shadow_code = pg.render(FOUND, proofs, True, "https://run", "Python")
     assert shadow_code == 0

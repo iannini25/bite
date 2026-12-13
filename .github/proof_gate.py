@@ -352,10 +352,10 @@ def render(found: dict, proofs: list, shadow: bool, run_url: str, lang: str) -> 
     else:
         head = (f"**{len(proven)} proven bug{'s' if len(proven) != 1 else ''}**" if proven
                 else "**No proven bugs**")
-        lines += ["", f"{head} · {len(notes)} note{'s' if len(notes) != 1 else ''} · read by "
+        lines += ["", f"{head} · {len(notes)} unproven hunch{'es' if len(notes) != 1 else ''} · read by "
                       f"{', '.join(f'`{m}`' for m in models) or 'no model'} · $0", "",
                   "> A finding blocks the merge only if a test proves it: the test fails on this pull request and "
-                  "passes on the base. Everything else is a note."]
+                  "passes on the base. Anything it can't prove is an unproven hunch that won't block."]
         for n, f, p in proven:
             where = f"`{safe(f['file'], 120)}`" + (f" line {f['line']}" if f.get("line") else "")
             lines += ["", f"#### Proven: {where}", "", safe(f["claim"]), "",
@@ -365,7 +365,7 @@ def render(found: dict, proofs: list, shadow: bool, run_url: str, lang: str) -> 
                       "</details>", "",
                       f"Rerun it yourself: save it as `{p.get('file')}` and run `{p.get('cmd')}`."]
         if notes:
-            lines += ["", "<details><summary>Notes (not proven, not blocking)</summary>", ""]
+            lines += ["", "<details><summary>Unproven hunches (won't block)</summary>", ""]
             for n, f, p in notes:
                 where = f"`{safe(f['file'], 120)}`" + (f" line {f['line']}" if f.get("line") else "")
                 lines.append(f"- {where}: {safe(f['claim'], 400)} *({WHY_NOT.get(p['verdict'], p['verdict'])})*")
