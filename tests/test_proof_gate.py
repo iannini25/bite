@@ -73,6 +73,23 @@ def test_ask_falls_through_to_the_next_model(monkeypatch):
     assert model == f"{pg.GROQ_MODELS[1]} on Groq" and calls == pg.GROQ_MODELS[:2]
 
 
+def test_ask_waits_out_a_rate_limit_then_answers(monkeypatch):
+    # Groq's free tier allows 8K tokens a minute: a 429 means wait (its retry-after), then try the same model again
+    answers = iter([pg.urllib.error.HTTPError("u", 429, "slow down", {"retry-after": "7"}, None),
+                    {"choices": [{"message": {"content": "ok"}}]}])
+
+    def fake_http(*a, **k):
+        x = next(answers)
+        if isinstance(x, Exception):
+            raise x
+        return x
+    slept = []
+    monkeypatch.setattr(pg, "http", fake_http)
+    monkeypatch.setattr(pg.time, "sleep", slept.append)
+    assert pg.ask("s", "u", env={"GROQ_API_KEY": "k"}) == ("ok", f"{pg.GROQ_MODELS[0]} on Groq")
+    assert slept == [7.0]
+
+
 # ---- proving
 
 def r(code, out=""):
