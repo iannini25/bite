@@ -140,14 +140,17 @@ def providers(env=os.environ):
 
 def github_models(token: str) -> list[str]:
     try:
-        cat = http("GET", "https://models.github.ai/catalog/models", token)
+        cat = http("GET", "https://models.github.ai/catalog/models", token) or []
     except Exception as e:  # noqa: BLE001
         print(f"GitHub Models catalog: {e}")
         return []
-    ids = [m.get("id", "") for m in cat or [] if "chat" in str(m.get("supported_output_modalities", ["text"])) or
-           "text" in str(m.get("supported_output_modalities", ["text"]))]
-    chosen = [i for p in GITHUB_MODEL_PREFS for i in ids if i == p]
-    chosen += [m.get("id") for m in cat or [] if m.get("rate_limit_tier") == "high" and m.get("id") not in chosen]
+    if isinstance(cat, dict):  # some versions wrap the list
+        cat = cat.get("models") or cat.get("data") or []
+    ids = [m.get("id") or m.get("name") for m in cat if isinstance(m, dict)]
+    ids = [i for i in ids if i and not any(w in i.lower() for w in ("embed", "whisper", "tts", "image", "dall"))]
+    chosen = [i for p in GITHUB_MODEL_PREFS for i in ids if i.startswith(p) and "nano" not in i]
+    chosen += [i for i in ids if i not in chosen]
+    print(f"GitHub Models: {len(ids)} chat models listed, trying {chosen[:4]}")
     return chosen[:4]
 
 
@@ -178,7 +181,7 @@ def ask(system: str, user: str, max_tokens=3000, env=os.environ, _cache={}) -> t
                 except Exception as e:  # noqa: BLE001
                     errors.append(f"{name} {model}: {type(e).__name__}")
                     break
-    raise NoModel("; ".join(errors) or "no model configured")
+    raise NoModel("; ".join(errors) or "no model is set up (no GROQ_API_KEY, and GitHub Models listed none)")
 
 
 FIND_SYSTEM = """You review one part of a pull request's diff for the {repo} project. Find real bugs only: wrong \

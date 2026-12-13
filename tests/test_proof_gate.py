@@ -73,6 +73,17 @@ def test_ask_falls_through_to_the_next_model(monkeypatch):
     assert model == f"{pg.GROQ_MODELS[1]} on Groq" and calls == pg.GROQ_MODELS[:2]
 
 
+def test_github_models_picks_chat_models_from_any_catalog_shape(monkeypatch):
+    # 12-13, first live run: the catalog's fields didn't match a strict filter, so no model was tried at all
+    cat = [{"id": "openai/text-embedding-3"}, {"id": "meta/llama-4"}, {"id": "openai/gpt-4.1-nano"},
+           {"id": "openai/gpt-4.1"}]
+    monkeypatch.setattr(pg, "http", lambda *a, **k: cat)
+    got = pg.github_models("t")
+    assert got[0] == "openai/gpt-4.1" and "openai/text-embedding-3" not in got and "meta/llama-4" in got
+    monkeypatch.setattr(pg, "http", lambda *a, **k: {"models": cat})
+    assert pg.github_models("t")[0] == "openai/gpt-4.1"
+
+
 # ---- proving
 
 def r(code, out=""):
