@@ -58,7 +58,13 @@ def http(method: str, url: str, token: str | None = None, body=None, accept="app
         req.add_header("X-GitHub-Api-Version", "2022-11-28")
     with urllib.request.urlopen(req, timeout=timeout) as r:
         raw = r.read().decode("utf-8", "replace")
-    return raw if "json" not in accept else (json.loads(raw) if raw.strip() else None)
+        where = f"{r.status} {r.headers.get('Content-Type', '?')} from {r.geturl()}"
+    if "json" not in accept:
+        return raw
+    try:
+        return json.loads(raw) if raw.strip() else None
+    except ValueError:
+        raise ValueError(f"not JSON ({where}): {raw[:160]!r}") from None
 
 
 def load_config(root: Path) -> dict:
@@ -185,7 +191,7 @@ def ask(system: str, user: str, max_tokens=3000, env=os.environ, _cache={}) -> t
                         continue
                     break
                 except Exception as e:  # noqa: BLE001
-                    errors.append(f"{name} {model}: {type(e).__name__}")
+                    errors.append(f"{name} {model}: {type(e).__name__}: {str(e)[:220]}")
                     break
     raise NoModel("; ".join(errors) or "no model is set up (no GROQ_API_KEY, and GitHub Models listed none)")
 
