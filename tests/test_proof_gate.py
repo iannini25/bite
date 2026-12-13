@@ -82,6 +82,9 @@ def test_github_models_picks_chat_models_from_any_catalog_shape(monkeypatch):
     assert got[0] == "openai/gpt-4.1" and "openai/text-embedding-3" not in got and "meta/llama-4" in got
     monkeypatch.setattr(pg, "http", lambda *a, **k: {"models": cat})
     assert pg.github_models("t")[0] == "openai/gpt-4.1"
+    # and a catalog that answers nothing (the second live run) still leaves models to try
+    monkeypatch.setattr(pg, "http", lambda *a, **k: None)
+    assert pg.github_models("t") == pg.GITHUB_FALLBACK
 
 
 # ---- proving

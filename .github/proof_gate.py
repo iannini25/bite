@@ -40,6 +40,7 @@ SKIP_FILES = re.compile(r"(^|/)(package-lock\.json|yarn\.lock|poetry\.lock|uv\.l
 GROQ_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
 # GitHub Models' list changes; the first of these the catalog has wins, else its first high-tier chat model
 GITHUB_MODEL_PREFS = ["openai/gpt-5", "openai/gpt-4.1", "openai/gpt-4o", "deepseek/deepseek-v3"]
+GITHUB_FALLBACK = ["openai/gpt-4.1", "openai/gpt-4o", "openai/gpt-4.1-mini", "deepseek/deepseek-v3-0324"]
 
 
 # ---------- small helpers ----------
@@ -53,9 +54,11 @@ def http(method: str, url: str, token: str | None = None, body=None, accept="app
         req.add_header("Content-Type", "application/json")
     if token:
         req.add_header("Authorization", f"Bearer {token}")
+    if "github" in url:
+        req.add_header("X-GitHub-Api-Version", "2022-11-28")
     with urllib.request.urlopen(req, timeout=timeout) as r:
         raw = r.read().decode("utf-8", "replace")
-    return raw if accept != "application/json" else (json.loads(raw) if raw else None)
+    return raw if "json" not in accept else (json.loads(raw) if raw.strip() else None)
 
 
 def load_config(root: Path) -> dict:
@@ -140,10 +143,13 @@ def providers(env=os.environ):
 
 def github_models(token: str) -> list[str]:
     try:
-        cat = http("GET", "https://models.github.ai/catalog/models", token) or []
+        cat = http("GET", "https://models.github.ai/catalog/models", token, accept="application/vnd.github+json") or []
     except Exception as e:  # noqa: BLE001
-        print(f"GitHub Models catalog: {e}")
-        return []
+        print(f"GitHub Models catalog: {e}; trying the usual models")
+        return list(GITHUB_FALLBACK)
+    if not cat:
+        print("GitHub Models catalog: empty answer, trying the usual models")
+        return list(GITHUB_FALLBACK)
     if isinstance(cat, dict):  # some versions wrap the list
         cat = cat.get("models") or cat.get("data") or []
     ids = [m.get("id") or m.get("name") for m in cat if isinstance(m, dict)]
