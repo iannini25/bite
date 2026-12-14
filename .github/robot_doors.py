@@ -29,6 +29,7 @@ KINDS = {
     "asked": "answers only a person who called it by name (/pf, /trawl), and stays off while robots are muted",
     "muted": "would talk to outside contributors, but stays quiet while robots are muted (CH 12-12, ROBOTS_QUIET)",
     "product": "part of the tool people install: it runs in their repos, not ours",
+    "actions": "starts, restarts or turns on workflows; posts nothing people read",
     "reads": "only reads GitHub; the write words below matched something else",
     "retired": "its only post is a job forced off in code; turning it back on means changing this list too",
 }
