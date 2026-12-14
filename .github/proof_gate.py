@@ -230,7 +230,15 @@ def cmd_find(args) -> int:
     token = os.environ.get("GITHUB_TOKEN")
     out = Path(args[1])
     pr = pr_info(repo, number, token)
-    diff = http("GET", f"{API}/repos/{repo}/pulls/{number}", token, accept="application/vnd.github.diff")
+    at = os.environ.get("PROOF_GATE_HEAD", "").strip()
+    if at:  # a replay of the commit an earlier reviewer saw, not the PR's last one (its fixes are already in)
+        if not re.fullmatch(r"[0-9a-f]{7,40}", at):
+            raise SystemExit(f"PROOF_GATE_HEAD is not a commit id: {at[:60]!r}")
+        diff = http("GET", f"{API}/repos/{repo}/compare/{pr['base']['sha']}...{at}", token,
+                    accept="application/vnd.github.diff")
+        pr = {**pr, "head": {**pr["head"], "sha": at}}
+    else:
+        diff = http("GET", f"{API}/repos/{repo}/pulls/{number}", token, accept="application/vnd.github.diff")
     base_cfg_root = Path(os.environ.get("PROOF_GATE_CONFIG_ROOT", "."))
     cfg = load_config(base_cfg_root)
     rules_path = base_cfg_root / cfg.get("rules_file", "AGENTS.md")

@@ -282,3 +282,33 @@ def test_the_workflow_never_hands_secrets_to_the_job_that_runs_pr_code():
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_a_replay_can_review_the_commit_an_earlier_reviewer_saw(tmp_path, monkeypatch):
+    urls = []
+
+    def fake_http(method, url, token=None, body=None, accept="application/json", timeout=60):
+        urls.append(url)
+        if accept.endswith("diff"):
+            return diff_of("a.py", 3)
+        return {"title": "t", "head": {"sha": "f" * 40}, "base": {"sha": "b" * 40}}
+
+    monkeypatch.setattr(pg, "http", fake_http)
+    monkeypatch.setattr(pg, "providers", lambda: [])
+    monkeypatch.setattr(pg, "ask", lambda *a, **k: ('{"findings": []}', "m:free"))
+    monkeypatch.setenv("PROOF_GATE_REPO", "o/r")
+    monkeypatch.setenv("PROOF_GATE_CONFIG_ROOT", str(tmp_path))
+    monkeypatch.setenv("PROOF_GATE_HEAD", "c" * 40)
+    out = tmp_path / "f.json"
+    pg.cmd_find(["7", str(out)])
+    assert f"/repos/o/r/compare/{'b' * 40}...{'c' * 40}" in urls[-1]
+    assert json.loads(out.read_text())["head"] == "c" * 40
+    # without it, the PR's own diff (its last commit)
+    monkeypatch.delenv("PROOF_GATE_HEAD")
+    pg.cmd_find(["7", str(out)])
+    assert urls[-1].endswith("/repos/o/r/pulls/7") and json.loads(out.read_text())["head"] == "f" * 40
+    # anything that isn't a commit id is refused before a URL is built from it
+    monkeypatch.setenv("PROOF_GATE_HEAD", "main/../../x")
+    import pytest
+    with pytest.raises(SystemExit):
+        pg.cmd_find(["7", str(out)])

@@ -13,6 +13,9 @@ on:
       pr:
         description: "Pull request number"
         required: true
+      head:
+        description: "Commit to review (optional): the one an earlier reviewer saw. Empty = the PR's last commit"
+        default: ""
 
 permissions: {}
 
@@ -47,6 +50,13 @@ jobs:
           PROOF_GATE_REPO: ${{ inputs.repo }}
           PROOF_GATE_CONFIG_ROOT: _base
           PR: ${{ inputs.pr }}
+          PROOF_GATE_HEAD: ${{ inputs.head }}
         run: |
           python3 _pg/.github/proof_gate.py find "$PR" findings.json
           python3 _pg/.github/proof_gate.py post findings.json none.json replay
+      - name: Keep the findings for scoring
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: proof-gate-replay-${{ inputs.pr }}
+          path: findings.json
+          retention-days: 14
