@@ -234,3 +234,5 @@
 {"item":210,"kind":"proof-gate","link":"https://github.com/connabyss/trawl/pull/210#issuecomment-7708414360","repo":"connabyss/trawl","robot":"github-actions[bot]","when":"2026-12-14T17:47:09Z"}
 {"item":499,"kind":"bite-check","link":"https://github.com/connabyss/bite/pull/499#issuecomment-7708719941","repo":"connabyss/bite","robot":"github-actions[bot]","when":"2026-12-14T17:57:54Z"}
 {"item":497,"kind":"welcome","link":"https://github.com/connabyss/bite/pull/497#issuecomment-7709824716","repo":"connabyss/bite","robot":"github-actions[bot]","when":"2026-12-14T18:36:41Z"}
+{"item":500,"kind":"bite-check","link":"https://github.com/connabyss/bite/pull/500#issuecomment-7710492985","repo":"connabyss/bite","robot":"github-actions[bot]","when":"2026-12-14T19:00:59Z"}
+{"item":500,"kind":"proof-gate","link":"https://github.com/connabyss/bite/pull/500#issuecomment-7710413616","repo":"connabyss/bite","robot":"github-actions[bot]","when":"2026-12-14T18:58:07Z"}
