@@ -48,6 +48,12 @@
    ],
    "why": "would greet and auto-claim on outside pull requests, but stays quiet while robots are muted"
   },
+  ".github/proof_gate.py": {
+   "kind": [
+    "check"
+   ],
+   "why": "Proof Gate, our own reviewer: its own result on a pull request (in practice mode only the run summary)"
+  },
   ".github/room_note.py": {
    "kind": [
     "room"
