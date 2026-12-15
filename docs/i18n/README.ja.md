@@ -245,7 +245,7 @@ Bite は [awesome-python-testing](https://github.com/cleder/awesome-python-testi
 
 ## 作ってくれた人たち
 
-Bite づくりを手伝ってくれたみなさん、ありがとうございます。ここに載りたい人は、
+Bite づくりを手伝ってくれたみなさん、ありがとうございます。名前の下の絵文字：💻 コードを書いた、📖 ドキュメントを書いた、🚇 Bite 自身の CI に取り組んだ。ここに載りたい人は、
 [good first issue](https://github.com/connabyss/bite/labels/good%20first%20issue) を一つ選んでください。
 
 <table>
