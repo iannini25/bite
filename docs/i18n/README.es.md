@@ -247,7 +247,7 @@ volver a ejecutar la revisión de otra persona, mira [CASES.md](https://github.c
 
 ## Hecho por estas personas
 
-Gracias a todas las personas que han ayudado a hacer Bite. ¿Quieres estar aquí? Elige un
+Gracias a todas las personas que han ayudado a hacer Bite. Debajo de cada nombre: 💻 escribió código, 📖 escribió documentación, 🚇 trabajó en el CI de Bite. ¿Quieres estar aquí? Elige un
 [good first issue](https://github.com/connabyss/bite/labels/good%20first%20issue).
 
 <table>
